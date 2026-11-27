@@ -295,7 +295,23 @@ fn xmrig_platform(v: &Value) -> Value {
 	}
 }
 fn default_driver() -> String {
-	"opencl".into()
+	"auto".into()
+}
+
+/// ProgPoW backend (2026-11-27): "auto" = CUDA when the NVIDIA driver is installed, the CUDA engine
+/// (gpu-cuda/epic-miner) is in the package and the OpenCL platform the GPUs are counted on is
+/// NVIDIA's; OpenCL otherwise (AMD, Intel, mixed rigs where AMD is picked).
+fn resolve_gpu_driver(config: &Config, base: &Path) -> String {
+	match config.gpu.driver.as_str() {
+		"cuda" | "opencl" => config.gpu.driver.clone(),
+		_ => {
+			let engine = base.join("gpu-cuda").join(format!("epic-miner{}", EXE));
+			let nvidia_platform = detect_gpus(&config.gpu.opencl_platform)
+				.map(|(_, label)| label.to_lowercase().contains("nvidia"))
+				.unwrap_or(true);
+			if nvidia_present() && engine.exists() && nvidia_platform { "cuda".into() } else { "opencl".into() }
+		}
+	}
 }
 
 fn load_config(path: &Path) -> Result<Config, String> {
@@ -320,8 +336,8 @@ fn load_config(path: &Path) -> Result<Config, String> {
 	if !["auto", "id", "us", "au", "eu"].contains(&config.region.as_str()) {
 		return Err(format!("unknown region \"{}\" (valid: auto, id, us, au, eu)", config.region));
 	}
-	if !["opencl", "cuda"].contains(&config.gpu.driver.as_str()) {
-		return Err(format!("unknown gpu driver \"{}\" (valid: opencl, cuda)", config.gpu.driver));
+	if !["auto", "opencl", "cuda"].contains(&config.gpu.driver.as_str()) {
+		return Err(format!("unknown gpu driver \"{}\" (valid: auto, opencl, cuda)", config.gpu.driver));
 	}
 	if !config.cpu.enabled && !config.gpu.enabled {
 		return Err("both cpu and gpu are disabled".into());
@@ -423,8 +439,8 @@ fn write_gpu2_config(config: &Config, dir: &Path, xmrig_dir: &Path, token: &str)
 	Ok((path, args))
 }
 
-fn write_gpu_config(config: &Config, dir: &Path) -> Result<PathBuf, String> {
-	let driver = if config.gpu.driver == "cuda" { 1 } else { 2 };
+fn write_gpu_config(config: &Config, dir: &Path, gpu_driver: &str) -> Result<PathBuf, String> {
+	let driver = if gpu_driver == "cuda" { 1 } else { 2 };
 	let mut gpus = String::new();
 	for device in &config.gpu.devices {
 		gpus += &format!("\n[[mining.gpu_config]]\ndevice = {}\ndriver = {}\n", device, driver);
@@ -865,6 +881,7 @@ fn main() {
 
 	let cpu_dir = base.join("cpu");
 	let gpu_dir = base.join("gpu");
+	let mut gpu_driver = String::from("opencl");
 	let gpu_stats = Arc::new(Mutex::new(GpuStats { waiting: true, ..Default::default() }));
 	let cuckoo_stats = Arc::new(Mutex::new(GpuStats { waiting: true, ..Default::default() }));
 	let cpu_stats = Arc::new(Mutex::new(CpuStats::default()));
@@ -887,14 +904,22 @@ fn main() {
 	}
 
 	if config.gpu.enabled {
-		let cfg = write_gpu_config(&config, &gpu_dir).unwrap_or_else(|e| {
+		gpu_driver = resolve_gpu_driver(&config, &base);
+		// CUDA numbers GPUs fastest-first by default; PCI order matches the OpenCL numbering of "devices".
+		std::env::set_var("CUDA_DEVICE_ORDER", "PCI_BUS_ID");
+		let cfg = write_gpu_config(&config, &gpu_dir, &gpu_driver).unwrap_or_else(|e| {
 			log(&format!("gpu: {}", e));
 			std::process::exit(1)
 		});
 		let args = vec!["-c".to_string(), cfg.display().to_string(), "--region".to_string(), config.region.clone()];
-		engines.push(Engine::new("GPU", gpu_dir.clone(), gpu_dir.join(format!("epic-miner{}", EXE)), args));
-		log(&format!("GPU: ProgPoW as {}.{}-gpu, {} device(s) {:?}", short(&config.wallet), config.worker,
-			config.gpu.driver, config.gpu.devices));
+		let program = if gpu_driver == "cuda" {
+			base.join("gpu-cuda").join(format!("epic-miner{}", EXE))
+		} else {
+			gpu_dir.join(format!("epic-miner{}", EXE))
+		};
+		engines.push(Engine::new("GPU", gpu_dir.clone(), program, args));
+		log(&format!("GPU: ProgPoW as {}.{}-gpu, {}{} device(s) {:?}", short(&config.wallet), config.worker,
+			gpu_driver, if config.gpu.driver == "auto" { " (auto)" } else { "" }, config.gpu.devices));
 
 		if config.gpu.cuckoo {
 			let cuckoo_dir = base.join("gpu-cuckoo");
@@ -1011,6 +1036,24 @@ fn main() {
 					gpu2_paused = Some(want_paused);
 				} else {
 					gpu2_paused = None;
+				}
+			}
+		}
+
+		// CUDA engine keeps failing right after start (driver too old for CUDA 12.4, no NVRTC, ...):
+		// fall back to the OpenCL engine once, when the driver was picked automatically.
+		if gpu_driver == "cuda" && config.gpu.driver == "auto" {
+			if let Some(e) = engines.iter_mut().find(|e| e.tag == "GPU" && e.gave_up) {
+				match write_gpu_config(&config, &gpu_dir, "opencl") {
+					Ok(_) => {
+						log("GPU: the CUDA engine did not start, switching ProgPoW to OpenCL");
+						gpu_driver = "opencl".into();
+						e.program = gpu_dir.join(format!("epic-miner{}", EXE));
+						e.gave_up = false;
+						e.quick_exits = 0;
+						e.restart_at = Some(Instant::now());
+					}
+					Err(err) => log(&format!("gpu: {}", err)),
 				}
 			}
 		}

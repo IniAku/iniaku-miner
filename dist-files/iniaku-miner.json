@@ -9,6 +9,6 @@
     "gpu": {
         "enabled": true,
         "devices": "all",
-        "driver": "opencl"
+        "driver": "auto"
     }
 }
