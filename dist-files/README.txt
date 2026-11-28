@@ -31,8 +31,8 @@ iniaku-miner.json
              "devices": "all" (default) = every GPU, or GPU numbers counted from 0,
                e.g. [0, 2]; 4 GPUs = [0, 1, 2, 3] (also "0,1,2,3" or "0-3");
                "iniaku-miner --list-gpus" shows the GPUs it finds,
-             "driver": "auto" (default) = CUDA on NVIDIA, OpenCL on AMD; or "cuda" / "opencl".
-               If the CUDA engine does not start (old NVIDIA driver), auto switches to OpenCL,
+             "driver": "auto" (default) = OpenCL on every GPU; on NVIDIA the CUDA engine in
+               gpu-cuda (Windows) takes over if OpenCL does not start. Or force "cuda" / "opencl".
              "opencl-platform": "auto" (default) picks the NVIDIA/AMD OpenCL platform, so an
                integrated Intel GPU is skipped; or an index (0 = first) or "NVIDIA"/"AMD"/"Intel",
              "cuckoo": true/false, default true: also mine Cuckoo (Cuckatoo19, OpenCL) on the

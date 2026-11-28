@@ -298,20 +298,18 @@ fn default_driver() -> String {
 	"auto".into()
 }
 
-/// ProgPoW backend (2026-11-27): "auto" = CUDA when the NVIDIA driver is installed, the CUDA engine
-/// (gpu-cuda/epic-miner) is in the package and the OpenCL platform the GPUs are counted on is
-/// NVIDIA's; OpenCL otherwise (AMD, Intel, mixed rigs where AMD is picked).
-fn resolve_gpu_driver(config: &Config, base: &Path) -> String {
+/// ProgPoW backend: "auto" (default) = OpenCL, proven on NVIDIA and AMD and as fast as CUDA
+/// (ProgPoW is memory-bound; RTX 4060 / 4070 SUPER measured equal, 2026-11-27). When the OpenCL
+/// engine cannot start on an NVIDIA rig, the CUDA engine (gpu-cuda/epic-miner) takes over (see main).
+fn resolve_gpu_driver(config: &Config, _base: &Path) -> String {
 	match config.gpu.driver.as_str() {
 		"cuda" | "opencl" => config.gpu.driver.clone(),
-		_ => {
-			let engine = base.join("gpu-cuda").join(format!("epic-miner{}", EXE));
-			let nvidia_platform = detect_gpus(&config.gpu.opencl_platform)
-				.map(|(_, label)| label.to_lowercase().contains("nvidia"))
-				.unwrap_or(true);
-			if nvidia_present() && engine.exists() && nvidia_platform { "cuda".into() } else { "opencl".into() }
-		}
+		_ => "opencl".into(),
 	}
+}
+
+fn cuda_engine(base: &Path) -> PathBuf {
+	base.join("gpu-cuda").join(format!("epic-miner{}", EXE))
 }
 
 fn load_config(path: &Path) -> Result<Config, String> {
@@ -913,7 +911,7 @@ fn main() {
 		});
 		let args = vec!["-c".to_string(), cfg.display().to_string(), "--region".to_string(), config.region.clone()];
 		let program = if gpu_driver == "cuda" {
-			base.join("gpu-cuda").join(format!("epic-miner{}", EXE))
+			cuda_engine(&base)
 		} else {
 			gpu_dir.join(format!("epic-miner{}", EXE))
 		};
@@ -1040,15 +1038,15 @@ fn main() {
 			}
 		}
 
-		// CUDA engine keeps failing right after start (driver too old for CUDA 12.4, no NVRTC, ...):
-		// fall back to the OpenCL engine once, when the driver was picked automatically.
-		if gpu_driver == "cuda" && config.gpu.driver == "auto" {
+		// OpenCL engine keeps failing right after start on an NVIDIA rig (broken OpenCL ICD, driver
+		// install without OpenCL, ...): switch to the CUDA engine once, when the driver is "auto".
+		if gpu_driver == "opencl" && config.gpu.driver == "auto" && nvidia_present() && cuda_engine(&base).exists() {
 			if let Some(e) = engines.iter_mut().find(|e| e.tag == "GPU" && e.gave_up) {
-				match write_gpu_config(&config, &gpu_dir, "opencl") {
+				match write_gpu_config(&config, &gpu_dir, "cuda") {
 					Ok(_) => {
-						log("GPU: the CUDA engine did not start, switching ProgPoW to OpenCL");
-						gpu_driver = "opencl".into();
-						e.program = gpu_dir.join(format!("epic-miner{}", EXE));
+						log("GPU: the OpenCL engine did not start, switching ProgPoW to CUDA");
+						gpu_driver = "cuda".into();
+						e.program = cuda_engine(&base);
 						e.gave_up = false;
 						e.quick_exits = 0;
 						e.restart_at = Some(Instant::now());

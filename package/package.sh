@@ -32,10 +32,14 @@ unpack() { # archive -> dir (single top folder flattened)
 if [ "$os" = windows ]; then
 	fetch "$(gh "$XMRIG_REPO" "$XMRIG_VERSION" "xmrig-iniaku-$XMRIG_VERSION-windows-x64.zip")" xmrig.zip
 	fetch "$(gh "$EPIC_MINER_REPO" "$EPIC_MINER_VERSION" "epic-miner-iniaku-$EPIC_MINER_VERSION-windows-x64-opencl.zip")" epic.zip
+	# ProgPoW CUDA engine (2026-11-28): gpu-cuda/, used when "driver" is "cuda" or when OpenCL does not start on NVIDIA
+	fetch "$(gh "$EPIC_MINER_REPO" "$EPIC_MINER_VERSION" "epic-miner-iniaku-$EPIC_MINER_VERSION-windows-x64-cuda.zip")" epic-cuda.zip
 	fetch "$XMRIG_CUDA_WIN_URL" cuda.zip
 	fetch "$(gh "$QUANTUS_REPO" "$QUANTUS_VERSION" "quantus-iniaku-$QUANTUS_VERSION-windows-x64.zip")" quantus.zip
 	unpack "$work/dl/xmrig.zip" "$pkg/cpu"
 	unpack "$work/dl/epic.zip" "$pkg/gpu"
+	mkdir -p "$work/c" "$pkg/gpu-cuda" && unpack "$work/dl/epic-cuda.zip" "$work/c"
+	cp "$work/c/epic-miner.exe" "$work/c"/nvrtc*.dll "$pkg/gpu-cuda/"
 	unpack "$work/dl/cuda.zip" "$pkg/cpu"
 	mkdir -p "$work/q" && unpack "$work/dl/quantus.zip" "$work/q"
 	cp "$work/q/quantus-iniaku.exe" "$pkg/gpu/"

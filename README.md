@@ -60,7 +60,7 @@ Unknown keys in the config stop the miner at startup, so check the spelling if i
 | `cpu.extra-args` | More XMRig options, e.g. `["--cpu-priority=1"]` |
 | `gpu.enabled` | `true` or `false` |
 | `gpu.devices` | `"all"` (default) or GPU numbers counted from 0, e.g. `[0, 2]`, `"0,1,2,3"`, `"0-3"` |
-| `gpu.driver` | `auto` (default): CUDA on NVIDIA, OpenCL on AMD/Intel, falls back to OpenCL if the CUDA engine does not start. Or `cuda` / `opencl` |
+| `gpu.driver` | `auto` (default): OpenCL, and on NVIDIA the CUDA engine (Windows package, `gpu-cuda/`) takes over if OpenCL does not start. Or force `cuda` / `opencl` |
 | `gpu.opencl-platform` | `auto` (default) picks the NVIDIA or AMD platform and skips an integrated Intel GPU. Or an index (`0` = first), or `NVIDIA`, `AMD`, `Intel` |
 | `gpu.cuckoo` | `true` (default) also mines Cuckoo on the same GPUs during Cuckoo turns |
 | `gpu.fallback` | Pool for the GPU between Epic ProgPoW turns |
