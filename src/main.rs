@@ -703,6 +703,9 @@ impl Engine {
 			}
 			Err(e) => {
 				log(&format!("[{}] cannot start {}: {}", self.tag, self.program.display(), e));
+				// counts as a quick exit (started was still the previous run's time, so a missing or
+				// blocked engine was retried forever and never gave up / fell back)
+				self.started = Instant::now();
 				self.exited();
 			}
 		}
