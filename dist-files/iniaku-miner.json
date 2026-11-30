@@ -2,6 +2,7 @@
     "wallet": "YOUR_EPIC_ADDRESS",
     "worker": "rig1",
     "region": "auto",
+    "pearl-wallet": "",
     "cpu": {
         "enabled": true,
         "threads": 0

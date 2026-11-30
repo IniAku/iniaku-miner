@@ -15,6 +15,9 @@
 #                                Needs a regional Pool URL (id./us./au./eu.epic.iniaku.my.id).
 #     platform=NVIDIA            OpenCL platform for the GPU (default auto: NVIDIA/AMD, skips an
 #                                integrated Intel GPU); index or vendor name
+#     pearl=prl1...              mine Pearl (PRL) on pearl.iniaku.my.id between the Epic ProgPoW/
+#                                Cuckoo turns (GTX 16/RTX 20+ and RX 6000+; replaces gpu-fallback)
+#     pearl-url=stratum+tcp://stratum-prl.iniaku.my.id:3360   other Pearl pool/port (default SSL 3361)
 
 dir=$(dirname "${BASH_SOURCE[0]}")
 . "$dir/h-manifest.conf"
@@ -33,7 +36,7 @@ case "$CUSTOM_URL" in
 esac
 
 cpu=true gpu=true cuckoo=true threads=0 devices= tls=true
-cf= cfu= cfa=rx/0 cfp=x gf= gfu= gfa=kawpow gfp=x lan= platform=auto
+cf= cfu= cfa=rx/0 cfp=x gf= gfu= gfa=kawpow gfp=x lan= platform=auto pearl= pearl_url=
 for a in $CUSTOM_USER_CONFIG; do
 	case "$a" in
 		cpu=0) cpu=false ;;
@@ -52,6 +55,8 @@ for a in $CUSTOM_USER_CONFIG; do
 		fallback-tls=0) tls=false ;;
 		lan=*) lan=${a#*=} ;;
 		platform=*) platform=${a#*=} ;;
+		pearl=*) pearl=${a#*=} ;;
+		pearl-url=*) pearl_url=${a#*=} ;;
 		*) echo "unknown extra config argument: $a" ;;
 	esac
 done
@@ -75,11 +80,14 @@ echo "${lan:+$lan $region.epic.iniaku.my.id}" > "$dir/.lan_host"
 jq -n --arg wallet "$wallet" --arg worker "$worker" --arg region "$region" --arg pass "${CUSTOM_PASS:-x}" \
 	--argjson cpu "$cpu" --argjson gpu "$gpu" --argjson cuckoo "$cuckoo" --argjson threads "$threads" --arg devices "$devices" --arg driver "$driver" --arg platform "$platform" \
 	--arg cf "$cf" --arg cfu "$cfu" --arg cfa "$cfa" --arg cfp "$cfp" \
-	--arg gf "$gf" --arg gfu "$gfu" --arg gfa "$gfa" --arg gfp "$gfp" --argjson tls "$tls" '{
+	--arg gf "$gf" --arg gfu "$gfu" --arg gfa "$gfa" --arg gfp "$gfp" --argjson tls "$tls" \
+	--arg pearl "$pearl" --arg pearl_url "$pearl_url" '{
 	wallet: $wallet, worker: $worker, region: $region, pass: $pass,
 	cpu: ({enabled: $cpu, threads: $threads}
 		+ (if $cf == "" then {} else {fallback: {url: $cf, user: $cfu, pass: $cfp, algo: $cfa, tls: $tls}} end)),
 	gpu: ({enabled: $gpu, cuckoo: $cuckoo, devices: $devices, driver: $driver,
 		"opencl-platform": (if ($platform | test("^[0-9]+$")) then ($platform | tonumber) else $platform end)}
 		+ (if $gf == "" then {} else {fallback: {url: $gf, user: $gfu, pass: $gfp, algo: $gfa, tls: $tls}} end))
-}' > "$CUSTOM_CONFIG_FILENAME"
+}
+	+ (if $pearl == "" then {} else {"pearl-wallet": $pearl} end)
+	+ (if $pearl_url == "" then {} else {"pearl-url": $pearl_url} end)' > "$CUSTOM_CONFIG_FILENAME"

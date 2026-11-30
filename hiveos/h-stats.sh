@@ -16,7 +16,9 @@ fi
 
 stats=$(jq -c '
 	(.gpu.devices // [0]) as $dev
-	| (if (.gpu_fallback.running // false) and (((.gpu.running // false) | not) or (.gpu.turn != "progpow"))
+	# Pearl reports TH/s: keep it out of the per-GPU rate (it would bury ProgPoW); its shares still count
+	| (if (.gpu_fallback.running // false) and (.gpu_fallback.algo // "") != "pearl"
+		and (((.gpu.running // false) | not) or (.gpu.turn != "progpow"))
 		then (.gpu_fallback.hashrate // 0) else (.gpu.hashrate // 0) end) as $gpu_rate
 	| (if .gpu.enabled then ($gpu_rate / ($dev | length)) else 0 end) as $per
 	| {

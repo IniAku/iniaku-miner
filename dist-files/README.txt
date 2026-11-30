@@ -22,6 +22,12 @@ iniaku-miner.json
   "wallet"   your Epic address (es...)
   "worker"   rig name; the pool shows <worker>-cpu, <worker>-gpu and <worker>-cuckoo
   "region"   auto (lowest ping), id, us, au or eu
+  "pearl-wallet"  your Pearl (PRL) address "prl1...": the GPU mines Pearl on our pool
+             https://pearl.iniaku.my.id between the Epic ProgPoW/Cuckoo turns (gpu/tominer,
+             NVIDIA GTX 16 / RTX 20 series and newer, AMD RX 6000 series and newer; no miner fee, pool fee
+             as on the website). Empty "" = off. When set, "gpu" "fallback" is not used.
+             "pearl-url" changes the pool (default stratum+ssl://stratum-prl.iniaku.my.id:3361,
+             plain TCP: stratum+tcp://stratum-prl.iniaku.my.id:3360)
   "cpu"      "enabled": true/false, "threads": 0 = automatic or a number,
              "huge-pages": true/false,
              "fallback": a pool for the CPU between Epic RandomX turns, e.g.
@@ -43,6 +49,14 @@ iniaku-miner.json
              Quantus (QTC) instead of KawPow: "algo": "quantus", e.g.
                {"url": "sg.lproute.com:5660", "user": "YOUR_QTC_ADDRESS.rig1", "algo": "quantus"}
                (LuckyPool, Singapore; runs gpu/quantus-iniaku, no DAG, little GPU memory)
+
+Pearl between Epic turns
+------------------------
+With "pearl-wallet" set the GPU never waits: Epic ProgPoW/Cuckoo in their turns, Pearl (PRL)
+on pearl.iniaku.my.id in between, switched the moment a turn starts. Pearl uses ~200 MB of GPU
+memory, so it fits next to the ProgPoW DAG. The pool pays PRL to your prl1 address; see your
+balance at https://pearl.iniaku.my.id/wallet?account=YOUR_PRL_ADDRESS. GTX 10 series and older and
+AMD RX 400/500/Vega/5000 cannot mine Pearl (the engine skips them).
 
 Fallback pools and fee
 ----------------------
