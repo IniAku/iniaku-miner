@@ -51,6 +51,13 @@ struct Config {
 	cpu: CpuConfig,
 	#[serde(default)]
 	gpu: GpuConfig,
+	/// Pearl (PRL) address "prl1...": the GPU mines Pearl on pearl.iniaku.my.id between the Epic
+	/// ProgPoW/Cuckoo turns (tominer engine, no extra fee). Takes the place of gpu.fallback.
+	#[serde(default)]
+	pearl_wallet: Option<String>,
+	/// Pearl pool, default stratum+ssl://stratum-prl.iniaku.my.id:3361 (plain TCP: port 3360)
+	#[serde(default = "default_pearl_url")]
+	pearl_url: String,
 }
 
 #[derive(Deserialize)]
@@ -116,6 +123,9 @@ impl Default for GpuConfig {
 
 fn yes() -> bool {
 	true
+}
+fn default_pearl_url() -> String {
+	"stratum+ssl://stratum-prl.iniaku.my.id:3361".into()
 }
 fn default_worker() -> String {
 	"rig1".into()
@@ -327,6 +337,16 @@ fn load_config(path: &Path) -> Result<Config, String> {
 
 	if config.wallet.trim().is_empty() || config.wallet.starts_with("YOUR_") {
 		return Err(format!("set your Epic address in {}: \"wallet\": \"es...\"", path.display()));
+	}
+	// Pearl: empty or the YOUR_ placeholder = off; "<prl1...>" copied with brackets is cleaned
+	if let Some(pw) = config.pearl_wallet.take() {
+		let clean: String = pw.chars().filter(|c| !matches!(c, '<' | '>') && !c.is_whitespace()).collect();
+		if !clean.is_empty() && !clean.starts_with("YOUR_") {
+			if !clean.starts_with("prl1") {
+				return Err(format!("\"pearl-wallet\" in {} must be a Pearl address (prl1...), got \"{}\"", path.display(), clean));
+			}
+			config.pearl_wallet = Some(clean);
+		}
 	}
 	if config.wallet.contains(' ') || config.worker.contains(' ') || config.worker.contains('.') {
 		return Err("wallet and worker must not contain spaces, worker must not contain '.'".into());
@@ -632,8 +652,31 @@ fn query_xmrig(port: u16, token: Option<&str>, stats: &Mutex<CpuStats>) {
 	}
 }
 
+/// pause/resume tominer (Pearl) through its control API (needs --api-key + --api-control pause)
+fn tominer_pause(port: u16, token: &str, pause: bool) -> bool {
+	let path = if pause { "/control/pause" } else { "/control/resume" };
+	// tominer answers a JSON list of GPU pause states, or {"error": ...}
+	http(port, "POST", path, Some(token), Some("")).map(|v| v.get("error").is_none()).unwrap_or(false)
+}
+
+fn query_tominer(port: u16, token: &str, stats: &Mutex<CpuStats>) {
+	let body = http(port, "GET", "/summary", Some(token), None);
+	let mut s = stats.lock().unwrap();
+	match body {
+		Some(v) => {
+			s.hashrate = v["hashrate"].as_f64().unwrap_or(0.0);
+			s.accepted = v["accepted_shares"].as_u64().unwrap_or(0);
+			s.rejected = v["invalid_shares"].as_u64().unwrap_or(0) + v["stale_shares"].as_u64().unwrap_or(0);
+			s.pool = v["pool"]["url"].as_str().unwrap_or("").to_string();
+		}
+		None => s.hashrate = 0.0,
+	}
+}
+
 fn format_rate(hs: f64) -> String {
 	match hs {
+		x if x >= 1e15 => format!("{:.2} PH/s", x / 1e15),
+		x if x >= 1e12 => format!("{:.2} TH/s", x / 1e12),
 		x if x >= 1e9 => format!("{:.2} GH/s", x / 1e9),
 		x if x >= 1e6 => format!("{:.2} MH/s", x / 1e6),
 		x if x >= 1e3 => format!("{:.2} kH/s", x / 1e3),
@@ -801,6 +844,8 @@ fn usage() -> ! {
 fn main() {
 	// CUDA numbers GPUs fastest-first by default; PCI bus order matches OpenCL, nvidia-smi and the
 	// "devices" numbers (xmrig-cuda and quantus-iniaku inherit it).
+	// tominer (Pearl) refuses pause/resume within 10 s of the last one; we switch on every block turn
+	std::env::set_var("TOMINER_PAUSE_COOLDOWN_MS", "0");
 	if std::env::var_os("CUDA_DEVICE_ORDER").is_none() {
 		std::env::set_var("CUDA_DEVICE_ORDER", "PCI_BUS_ID");
 	}
@@ -940,11 +985,35 @@ fn main() {
 		}
 	}
 
-	// GPU outside the ProgPoW turn: XMRig (OpenCL) on the fallback pool, paused during the turn.
-	let gpu2_enabled = config.gpu.enabled && config.gpu.fallback.is_some();
+	// GPU outside the ProgPoW turn: Pearl (tominer) when "pearl-wallet" is set, else XMRig /
+	// quantus-iniaku on gpu.fallback; paused during the Epic ProgPoW/Cuckoo turns.
+	let pearl = if config.gpu.enabled { config.pearl_wallet.clone() } else { None };
+	if pearl.is_some() && config.gpu.fallback.is_some() {
+		log("gpu: \"pearl-wallet\" is set, gpu.fallback is not used (the GPU mines Pearl between Epic turns)");
+	}
+	let gpu2_enabled = config.gpu.enabled && (pearl.is_some() || config.gpu.fallback.is_some());
 	let token = format!("{:x}{:x}", SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0), std::process::id());
 	let gpu2_stats = Arc::new(Mutex::new(CpuStats::default()));
-	if gpu2_enabled {
+	if let Some(pw) = &pearl {
+		// Pearl (PRL) on our pool: tominer (CUDA on NVIDIA RTX 20+, HIP on AMD RX 6000+)
+		let gpu2_dir = base.join("gpu2");
+		let _ = fs::create_dir_all(&gpu2_dir);
+		let mut args = vec![
+			"-o".to_string(), config.pearl_url.clone(),
+			"-u".to_string(), pw.clone(),
+			"-w".to_string(), config.worker.clone(),
+			"-a".to_string(), format!("127.0.0.1:{}", GPU2_API_PORT),
+			"--api-key".to_string(), token.clone(),
+			"--api-control".to_string(), "pause".to_string(),
+		];
+		// Same GPUs as Epic: the numbers in "devices" (CUDA in PCI bus order, see CUDA_DEVICE_ORDER)
+		if !config.gpu.devices.is_empty() {
+			args.push("-d".to_string());
+			args.push(config.gpu.devices.iter().map(|d| d.to_string()).collect::<Vec<_>>().join(","));
+		}
+		engines.push(Engine::new("GPU2", gpu2_dir, gpu_dir.join(format!("tominer{}", EXE)), args));
+		log(&format!("GPU2: Pearl (PRL) on {} between ProgPoW/Cuckoo turns, worker {} (no miner fee)", config.pearl_url, config.worker));
+	} else if gpu2_enabled {
 		let gpu2_dir = base.join("gpu2");
 		let fb = config.gpu.fallback.as_ref().unwrap();
 		let algo = fb.get("algo").and_then(Value::as_str).unwrap_or("kawpow");
@@ -1030,9 +1099,14 @@ fn main() {
 			let reassert = last_assert.elapsed() >= Duration::from_secs(10);
 			if gpu2_paused != Some(want_paused) || reassert {
 				last_assert = Instant::now();
-				if xmrig_rpc(GPU2_API_PORT, &token, if want_paused { "pause" } else { "resume" }) {
+				let ok = if pearl.is_some() {
+					tominer_pause(GPU2_API_PORT, &token, want_paused)
+				} else {
+					xmrig_rpc(GPU2_API_PORT, &token, if want_paused { "pause" } else { "resume" })
+				};
+				if ok {
 					if gpu2_paused != Some(want_paused) {
-						log(&format!("GPU: {}", if want_paused { format!("{} turn -> epic.iniaku.my.id", if turn == "cuckoo" { "Cuckoo" } else { "ProgPoW" }) } else { "other turn -> fallback pool".to_string() }));
+						log(&format!("GPU: {}", if want_paused { format!("{} turn -> epic.iniaku.my.id", if turn == "cuckoo" { "Cuckoo" } else { "ProgPoW" }) } else { format!("other turn -> {}", if pearl.is_some() { "Pearl" } else { "fallback pool" }) }));
 					}
 					gpu2_paused = Some(want_paused);
 				} else {
@@ -1070,7 +1144,11 @@ fn main() {
 				query_xmrig(CPU_API_PORT, None, &cpu_stats);
 			}
 			if gpu2_enabled {
-				query_xmrig(GPU2_API_PORT, Some(&token), &gpu2_stats);
+				if pearl.is_some() {
+					query_tominer(GPU2_API_PORT, &token, &gpu2_stats);
+				} else {
+					query_xmrig(GPU2_API_PORT, Some(&token), &gpu2_stats);
+				}
 			}
 			let cpu = cpu_stats.lock().unwrap().clone();
 			let gpu = gpu_stats.lock().unwrap().clone();
@@ -1096,7 +1174,7 @@ fn main() {
 			let gpu2 = gpu2_stats.lock().unwrap().clone();
 			let gpu2_on = engines.iter().any(|e| e.tag == "GPU2" && e.running());
 			if gpu2_enabled {
-				parts.push(format!("GPU fallback {} ({}/{} shares){}", format_rate(gpu2.hashrate), gpu2.accepted,
+				parts.push(format!("GPU {} {} ({}/{} shares){}", if pearl.is_some() { "Pearl" } else { "fallback" }, format_rate(gpu2.hashrate), gpu2.accepted,
 					gpu2.accepted + gpu2.rejected, if gpu2_on { "" } else { " [stopped]" }));
 			}
 			log(&format!("summary: {}", parts.join(" | ")));
@@ -1111,7 +1189,8 @@ fn main() {
 				"gpu_cuckoo": { "enabled": cuckoo_enabled, "running": cuckoo_on, "gps": cuckoo.hashrate,
 					"accepted": cuckoo.accepted, "rejected": cuckoo.rejected },
 				"gpu_fallback": { "enabled": gpu2_enabled, "running": gpu2_on, "hashrate": gpu2.hashrate,
-					"accepted": gpu2.accepted, "rejected": gpu2.rejected, "pool": gpu2.pool },
+					"accepted": gpu2.accepted, "rejected": gpu2.rejected, "pool": gpu2.pool,
+					"algo": if pearl.is_some() { "pearl" } else { config.gpu.fallback.as_ref().and_then(|f| f.get("algo")).and_then(Value::as_str).unwrap_or("kawpow") } },
 			});
 			let _ = fs::write(&stats_path, serde_json::to_string_pretty(&stats).unwrap());
 		}
