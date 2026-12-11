@@ -352,7 +352,7 @@ fn load_config(path: &Path) -> Result<Config, String> {
 		return Err("wallet and worker must not contain spaces, worker must not contain '.'".into());
 	}
 	if !["auto", "id", "us", "au", "eu"].contains(&config.region.as_str()) {
-		return Err(format!("unknown region \"{}\" (valid: auto, id, us, au, eu)", config.region));
+		return Err(format!("unknown region \"{}\" (valid: auto, id, us, eu, au)", config.region));
 	}
 	if !["auto", "opencl", "cuda"].contains(&config.gpu.driver.as_str()) {
 		return Err(format!("unknown gpu driver \"{}\" (valid: auto, opencl, cuda)", config.gpu.driver));

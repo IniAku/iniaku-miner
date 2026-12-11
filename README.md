@@ -52,7 +52,7 @@ Unknown keys in the config stop the miner at startup, so check the spelling if i
 | --- | --- |
 | `wallet` | Your Epic address (`es...`) |
 | `worker` | Rig name |
-| `region` | `auto` (lowest ping), `id`, `us`, `au` or `eu` |
+| `region` | `auto` (lowest ping of `id`, `us`, `eu`), `id`, `us`, `eu`, or `au` (only when chosen; never picked by auto) |
 | `cpu.enabled` | `true` or `false` |
 | `cpu.threads` | `0` for automatic, or a number |
 | `cpu.huge-pages` | `true` or `false` |
@@ -145,7 +145,7 @@ Create a flight sheet with these values. The current Installation URL is on the 
 | Miner | Custom |
 | Hash algorithm | `progpow` (dashboard label only) |
 | Wallet and worker template | `%WAL%.%WORKER_NAME%` |
-| Pool URL | `us.epic.iniaku.my.id` (or `id.`, `au.`, `eu.`); anything else picks the closest |
+| Pool URL | `us.epic.iniaku.my.id` (or `id.`, `eu.`, `au.`); anything else picks the closest of id/us/eu |
 | Pass | `x` |
 
 Optional arguments go in **Extra config arguments**, separated by spaces:
